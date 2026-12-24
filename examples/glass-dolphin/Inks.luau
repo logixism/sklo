@@ -76,10 +76,11 @@ local noon: Inks = {
 
 local rain: Inks = {
 	sky = rgb(134, 138, 130),
+	-- No sun today, and so nothing of it in the water.
 	disc = rgb(134, 138, 130),
 	discX = 0.5,
-	discHeight = 500,
-	discRadius = 60,
+	discHeight = 0,
+	discRadius = 0,
 	cloud = rgb(104, 108, 102),
 	far = rgb(114, 118, 110),
 	body = rgb(206, 202, 184),
@@ -106,7 +107,8 @@ local evening: Inks = {
 	far = rgb(182, 40, 28),
 	body = BLACK,
 	shade = rgb(88, 26, 24),
-	accent = RED,
+	-- Orange, so domes and the ferris wheel do not sink into the red sky.
+	accent = rgb(250, 158, 60),
 	light = rgb(248, 216, 124),
 	shallow = rgb(70, 28, 32),
 	middle = rgb(46, 22, 28),

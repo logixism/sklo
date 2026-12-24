@@ -96,7 +96,7 @@ Everything else is in [the guide](docs/guide.md): what each module does, how to 
 
 Roblox turns `EditableImage` off in published games until you allow it. In Studio it's under **Experience Settings > Security > Allow Mesh / Image APIs**, and the owner of the experience has to be ID-verified.
 
-And about performance. The demo runs at 60 fps in Studio on an M5, with 1 to 2 ms of drawing and about 4 ms of shaders per frame. The renderer has 27 tests, and the demo works at phone size in the device simulator. But the simulator borrows your computer's processor, so none of that says much about a real phone. Nobody has tried one yet. If frames run late, Sklo lowers the resolution of its shaders by itself, and we'll see how far that gets us.
+And about performance. The demo runs at about 60 fps in Studio on an M5, with around 2 ms of drawing and 4 to 5 ms of shaders per frame. The renderer has 27 tests, and the demo works at phone size in the device simulator. But the simulator borrows your computer's processor, so none of that says much about a real phone. Nobody has tried one yet. If frames run late, Sklo lowers the resolution of its shaders by itself, and we'll see how far that gets us.
 
 If something looks wrong or runs badly, [open an issue](https://github.com/logixism/sklo/issues). A screenshot, your device and the size of your window are usually enough.
 

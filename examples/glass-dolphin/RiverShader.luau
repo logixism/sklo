@@ -2,9 +2,9 @@
 --!native
 --!optimize 2
 
--- The river, printed in flat inks. The city is mirrored in horizontal bars that slide against each
--- other and thin out with depth. Whole stretches of one ink are copied at once, which is why this
--- runs at full resolution.
+-- The river, printed in flat inks. The city and the sun are mirrored row by row and sway with the
+-- water. Pointed ripples of open water cut into the picture and grow with depth until nothing of it is
+-- left. Whole stretches of one ink are copied at once, which is why this runs at full resolution.
 local Look = require("./Look")
 
 local PACK = vector.create(1, 256, 65536)
@@ -12,7 +12,7 @@ local OPAQUE = 255 * 16777216
 local DENSITY = Look.DENSITY
 local MIDDLE, DEEP = Look.MIDDLE, Look.DEEP
 -- Depth where the mirrored city and the sun's path end.
-local MIRROR, PATH = 290, 360
+local MIRROR, PATH = 330, 390
 local SHAFTS = 5
 local SHAFT_PERIOD = 2300
 
@@ -47,6 +47,38 @@ local function mix(a: vector, b: vector, t: number): vector
 	return a + (b - a) * t
 end
 
+-- Every row of the city as runs of one ink: first texel, end, plate. Worked out when a row is first
+-- needed and kept, because the city never changes.
+local runs: { [number]: { number } } = {}
+local runsOf: buffer? = nil
+
+local function cityRuns(scene: Look.Scene, row: number, channel: number): { number }
+	local pixels, width = scene.pixels, scene.width
+	if pixels ~= runsOf then
+		table.clear(runs)
+		runsOf = pixels
+	end
+	local key = row * 4 + channel
+	local list = runs[key]
+	if not list then
+		list = {}
+		local start, plate = 0, 0
+		for x = 0, width do
+			local code = if x < width then readu8(pixels, (row * width + x) * 4 + channel) else 0
+			if code ~= plate then
+				if plate > 0 then
+					table.insert(list, start)
+					table.insert(list, x)
+					table.insert(list, plate)
+				end
+				start, plate = x, code
+			end
+		end
+		runs[key] = list
+	end
+	return list
+end
+
 type Side = {
 	print: Look.Print,
 	-- Rows of ink by depth: shallow, middle, deep; plain and inside a light shaft.
@@ -58,7 +90,8 @@ type Side = {
 	far: buffer,
 	plates: { buffer },
 	crest: number,
-	crestInk: vector,
+	-- Channel of the city picture to mirror: with windows only when they are lit.
+	channel: number,
 }
 
 local function side(print: Look.Print, width: number): Side
@@ -73,7 +106,8 @@ local function side(print: Look.Print, width: number): Side
 	end
 	result.disc = rowOf(mix(print.disc, print.shallow, 0.12), width)
 	result.far = rowOf(mix(print.far, print.shallow, 0.4), width)
-	result.crest, result.crestInk = pack(print.crest), print.crest
+	result.crest = pack(print.crest)
+	result.channel = if print.plates[4] == print.plates[2] then 2 else 0
 	return result
 end
 
@@ -86,7 +120,7 @@ return function(context: any)
 	local scene = Look.scene(uniforms, context.images)
 	local left, right = side(scene.left, width), side(scene.right, width)
 	local split = math.clamp((scene.split / unit + 0.5) // 1, 0, width)
-	local city, cityWidth, cityHeight = scene.pixels, scene.width, scene.height
+	local cityWidth, cityHeight = scene.width, scene.height
 
 	-- Height of the surface and thickness of its edge, per column.
 	local surface, edge = table.create(width, 0), table.create(width, 0)
@@ -98,8 +132,11 @@ return function(context: any)
 		surface[x + 1] = h + (buffer.readf32(heights, from * 8 + 8) - h) * (at - from)
 		edge[x + 1] = 3.8 + buffer.readf32(heights, from * 8 + 4) * 22
 	end
+	-- Only used to skip rows the surface cannot reach.
 	local highest: number, lowest: number = uniforms.highest, uniforms.lowest
-	local calm = (highest + lowest) / 2
+
+	-- The current row before anything is mirrored in it.
+	local open = buffer.create(width * 4)
 
 	return {
 		row = function(y: number, out: buffer, at: number)
@@ -108,17 +145,14 @@ return function(context: any)
 				buffer.fill(out, at, 0, width * 4)
 				return
 			end
-			local depth = math.max(wy - calm, 0)
+			-- Measured from still water, not from the waves, or a splash would shift the whole reflection.
+			local depth = math.max(wy, 0)
 
-			-- Which bar of the mirrored picture this row belongs to.
-			local bar = depth ^ 0.8 * 0.2
-			local index = bar // 1
-			local inBar = bar - index
-			local center = ((index + 0.5) / 0.2) ^ 1.25
-			local gap = math.min(0.1 + 0.8 * (depth / MIRROR) ^ 1.3, 1)
-			local mirrored = depth < MIRROR and inBar > gap * 0.5 and inBar < 1 - gap * 0.5
-			local slide = math.sin(index * 1.9 + time * 1.4) * (2 + center * 0.055) + math.sin(index * 0.7 - time * 0.8) * (1 + center * 0.04)
-			local up = center * 1.15
+			-- Ripples lie in bands that get taller with depth.
+			local band = depth ^ 0.8 * 0.21
+			local mirrored = depth < MIRROR
+			local slide = math.sin(band * 1.7 + time * 1.4) * (1 + depth * 0.014) + math.sin(band * 0.63 - time * 0.8) * (1 + depth * 0.03)
+			local up = depth * 1.15
 
 			for half = 1, 2 do
 				local inks = if half == 1 then left else right
@@ -161,43 +195,95 @@ return function(context: any)
 						end
 					end
 				end
+			end
 
-				local slit = math.min(gap, 0.84) * 0.5
-				if depth < PATH and inBar > slit and inBar < 1 - slit then
-					-- A low disc is mirrored in slices. A high one only leaves a flickering path.
-					local print = inks.print
-					local away = up - print.discHeight
-					local chord = if print.discHeight < 260 then math.sqrt(math.max(print.discArea - away * away, 0)) else 0
-					local flicker = math.noise(index * 0.73, time * 0.9 // 0.12 * 0.12, 5) + 0.5
-					local path = math.sqrt(print.discArea) * 0.62 * math.clamp(flicker, 0.12, 1) * (1 - depth / PATH)
-					local reach = math.max(chord, path)
-					local x0 = math.clamp(((print.discX - reach + slide) / unit) // 1, from, to)
-					local x1 = math.clamp(((print.discX + reach + slide) / unit) // 1, from, to)
-					if x1 > x0 then
-						copy(out, at + x0 * 4, inks.disc, 0, (x1 - x0) * 4)
-					end
+			if depth < PATH then
+				copy(open, 0, out, at, width * 4)
+			end
+			for half = 1, 2 do
+				local inks = if half == 1 then left else right
+				local from, to = if half == 1 then 0 else split, if half == 1 then split else width
+				if from >= to then
+					continue
+				end
+
+				local print = inks.print
+				local away = up - print.discHeight
+				if mirrored and away * away < print.discArea then
+					local chord = math.sqrt(print.discArea - away * away)
+					local x0 = math.clamp(((print.discX - chord + slide) / unit + 0.5) // 1, from, to)
+					local x1 = math.clamp(((print.discX + chord + slide) / unit + 0.5) // 1, from, to)
+					copy(out, at + x0 * 4, inks.disc, 0, (x1 - x0) * 4)
 				end
 
 				if mirrored then
-					local source = (cityHeight - 1 - math.min((up * DENSITY) // 1, cityHeight - 1)) * cityWidth
+					local row = cityHeight - 1 - math.min((up * DENSITY) // 1, cityHeight - 1)
 					local step = unit * DENSITY
 					-- The outskirts first, then the city over them.
 					for pass = 1, 2 do
-						local scroll = (if pass == 1 then scene.farX else scene.cityX) + slide * DENSITY
-						local channel = if pass == 1 then 1 else 0
-						local run, plate = from, 0
-						for x = from, to, 2 do
-							local code = if x >= to - 1 then -1 else readu8(city, (source + (scroll + x * step) // 1 % cityWidth) * 4 + channel)
-							if code ~= plate then
-								if plate > 0 then
-									copy(out, at + run * 4, if pass == 1 then inks.far else inks.plates[plate], 0, (math.min(x, to) - run) * 4)
+						local list = cityRuns(scene, row, if pass == 1 then 1 else inks.channel)
+						local scroll = ((if pass == 1 then scene.farX else scene.cityX) - slide * DENSITY) % cityWidth
+						for tile = 0, (scroll + to * step) // cityWidth do
+							local shift = tile * cityWidth - scroll
+							for i = 1, #list, 3 do
+								local x0 = ((list[i] + shift) / step + 0.5) // 1
+								if x0 >= to then
+									break
 								end
-								run, plate = x, code
+								local x1 = math.min(((list[i + 1] + shift) / step + 0.5) // 1, to)
+								x0 = math.max(x0, from)
+								if x1 > x0 then
+									copy(out, at + x0 * 4, if pass == 1 then inks.far else inks.plates[list[i + 2]], 0, (x1 - x0) * 4)
+								end
 							end
 						end
-						if plate > 0 then
-							copy(out, at + run * 4, if pass == 1 then inks.far else inks.plates[plate], 0, (to - run) * 4)
+					end
+				end
+			end
+
+			if mirrored then
+				local grown = depth / MIRROR
+				local thick = math.min(0.34 + grown * 0.66, 1)
+				-- Two sets, half a band apart, so together they can close over the picture.
+				for set = 0, 1 do
+					local shifted = band + set * 0.5
+					local index = shifted // 1
+					local v = ((shifted - index) * 2 - 1) / thick
+					if v * v >= 1 then
+						continue
+					end
+					local cell = 210 + index * 6
+					local reach = cell * (0.12 + 1.15 * grown ^ 3) * math.sqrt(1 - v * v)
+					local origin = cameraX - index * 131.8 - set * 77 - math.sin(index * 2.4 + set) * time * 9
+					for n = origin // cell - 1, (origin + viewWidth) // cell + 1 do
+						local varied = (n * 0.618 + index * 0.37) % 1
+						local middle = (n + 0.2 + varied * 0.6) * cell - origin
+						local span = reach * (0.55 + varied * 0.75)
+						local x0 = math.clamp(((middle - span) / unit + 0.5) // 1, 0, width)
+						local x1 = math.clamp(((middle + span) / unit + 0.5) // 1, 0, width)
+						if x1 > x0 then
+							copy(out, at + x0 * 4, open, x0 * 4, (x1 - x0) * 4)
 						end
+					end
+				end
+			end
+
+			if depth < PATH then
+				-- Glints under the sun or moon, pointed at both ends.
+				local index = band // 1
+				local v = (band - index) * 2 - 1
+				for half = 1, 2 do
+					local inks = if half == 1 then left else right
+					local from, to = if half == 1 then 0 else split, if half == 1 then split else width
+					local print = inks.print
+					local flicker = math.clamp(math.noise(index * 0.73, time * 0.8, 5) + 0.6, 0.2, 1)
+					-- They get thinner as well as shorter on the way down.
+					local span = math.sqrt(print.discArea) * 0.66 * flicker * (1 - depth / PATH) * (1 - v * v * (1.8 + 4 * depth / PATH))
+					local middle = print.discX + slide + math.sin(index * 2.1) * 9
+					local x0 = math.clamp(((middle - span) / unit + 0.5) // 1, from, to)
+					local x1 = math.clamp(((middle + span) / unit + 0.5) // 1, from, to)
+					if x1 > x0 then
+						copy(out, at + x0 * 4, inks.disc, 0, (x1 - x0) * 4)
 					end
 				end
 			end
