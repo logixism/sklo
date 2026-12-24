@@ -1,0 +1,23 @@
+{
+  "name": "sklo",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "Sklo": {
+        "$path": "src"
+      }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "GlassDolphin": {
+          "$path": "examples/glass-dolphin"
+        }
+      }
+    },
+    "ServerStorage": {
+      "UnitTest": {
+        "$path": "tests"
+      }
+    }
+  }
+}
